@@ -7,28 +7,28 @@ Projet de lab réalisé sur Proxmox, avec trois VM Debian 13.
 ## Architecture
 
 ```mermaid
-flowchart LR
-    subgraph console["VM console"]
-        web["Django Admin"]
-        beat["Celery Beat"]
-        mq["RabbitMQ"]
-        db[("PostgreSQL")]
-        w1["2 workers"]
-    end
-    subgraph distant["VM worker"]
-        w2["1 worker"]
-    end
-    web -- sites et planning --> db
+flowchart TB
+    web["<b>Django Admin</b><br/>sites, planning, historique"]
+    db[("<b>PostgreSQL</b><br/>données")]
+    beat["<b>Celery Beat</b><br/>horloge"]
+    mq["<b>RabbitMQ</b><br/>file de tâches"]
+    w1["<b>2 workers</b><br/>VM console"]
+    w2["<b>1 worker</b><br/>VM worker"]
+    mail["<b>E-mail d'alerte</b><br/>après 3 échecs"]
+
+    web <--> db
     db -- planning --> beat
-    beat -- tâches --> mq
     web -- vérifier maintenant --> mq
+    beat -- tâches --> mq
     mq --> w1
     mq --> w2
     w1 -- résultats --> db
     w2 -- résultats --> db
-    w1 -. alerte .-> mail["E-mail"]
-    w2 -. alerte .-> mail
+    w1 -.-> mail
+    w2 -.-> mail
 ```
+
+Tout tourne sur la VM console, sauf un worker placé sur une deuxième machine. La troisième VM lance Ansible.
 
 | Composant | Rôle |
 |---|---|
