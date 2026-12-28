@@ -6,7 +6,7 @@ from .tasks import verifier_site
 
 @admin.register(Site)
 class SiteAdmin(admin.ModelAdmin):
-    list_display = ["nom", "url", "actif"]
+    list_display = ["nom", "url", "actif", "en_alerte"]
     list_filter = ["actif"]
     actions = ["verifier_maintenant"]
 

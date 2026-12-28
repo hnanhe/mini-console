@@ -5,6 +5,7 @@ class Site(models.Model):
     nom = models.CharField(max_length=100)
     url = models.URLField("adresse", unique=True)
     actif = models.BooleanField(default=True)
+    en_alerte = models.BooleanField("en alerte", default=False, editable=False)
 
     class Meta:
         ordering = ["nom"]
