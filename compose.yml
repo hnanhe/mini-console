@@ -1,0 +1,74 @@
+x-django: &django
+  build: .
+  image: mini-console
+  environment:
+    BROKER_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672//
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
+
+services:
+  rabbitmq:
+    image: rabbitmq:4.0-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports:
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: console
+      POSTGRES_USER: console
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "console", "-d", "console"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    <<: *django
+    command: python manage.py migrate
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *django
+    command: gunicorn console.wsgi --bind 0.0.0.0:8000 --workers 2 --worker-tmp-dir /dev/shm --no-control-socket
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *django
+    command: celery -A console worker --loglevel=info
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  beat:
+    <<: *django
+    command: celery -A console beat --loglevel=info --pidfile=
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
