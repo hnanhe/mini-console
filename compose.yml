@@ -8,12 +8,14 @@ x-django: &django
 
 services:
   rabbitmq:
+    restart: unless-stopped
     image: rabbitmq:4.0-management-alpine
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
     ports:
       - "127.0.0.1:15672:15672"
+      - "192.168.100.60:5672:5672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -21,11 +23,14 @@ services:
       retries: 12
 
   db:
+    restart: unless-stopped
     image: postgres:18-alpine
     environment:
       POSTGRES_DB: console
       POSTGRES_USER: console
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "192.168.100.60:5432:5432"
     volumes:
       - db-data:/var/lib/postgresql
     healthcheck:
@@ -42,6 +47,7 @@ services:
         condition: service_healthy
 
   web:
+    restart: unless-stopped
     <<: *django
     command: gunicorn console.wsgi --bind 0.0.0.0:8000 --workers 2 --worker-tmp-dir /dev/shm --no-control-socket
     ports:
@@ -53,6 +59,7 @@ services:
         condition: service_completed_successfully
 
   worker:
+    restart: unless-stopped
     <<: *django
     command: celery -A console worker --loglevel=info
     depends_on:
@@ -62,6 +69,7 @@ services:
         condition: service_completed_successfully
 
   beat:
+    restart: unless-stopped
     <<: *django
     command: celery -A console beat --loglevel=info --pidfile=
     depends_on:

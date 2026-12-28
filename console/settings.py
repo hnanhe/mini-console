@@ -49,7 +49,7 @@ TEMPLATES = [
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
-        "HOST": "db",
+        "HOST": os.environ.get("POSTGRES_HOST", "db"),
         "NAME": "console",
         "USER": "console",
         "PASSWORD": os.environ.get("POSTGRES_PASSWORD", ""),

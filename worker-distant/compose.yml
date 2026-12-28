@@ -1,0 +1,11 @@
+services:
+  worker:
+    image: mini-console
+    hostname: vm-worker
+    restart: unless-stopped
+    command: celery -A console worker --loglevel=info
+    environment:
+      BROKER_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@192.168.100.60:5672//
+      POSTGRES_HOST: 192.168.100.60
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
