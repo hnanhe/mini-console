@@ -1,6 +1,6 @@
 x-django: &django
   build: .
-  image: mini-console
+  image: mini-console:${VERSION:-latest}
   environment:
     BROKER_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672//
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

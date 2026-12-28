@@ -1,0 +1,5 @@
+source: "{{ playbook_dir }}/.."
+version: "{{ lookup('ansible.builtin.pipe', 'git -C ' ~ source ~ ' rev-parse --short HEAD') }}"
+image: "mini-console:{{ version }}"
+dossier_console: /opt/mini-console
+dossier_worker: /opt/worker

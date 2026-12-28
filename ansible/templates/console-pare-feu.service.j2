@@ -1,0 +1,12 @@
+[Unit]
+Description=Pare-feu mini-console (chaine DOCKER-USER)
+After=network-pre.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/console-pare-feu
+
+[Install]
+WantedBy=multi-user.target

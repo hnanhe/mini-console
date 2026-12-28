@@ -1,0 +1,187 @@
+- name: Vérifier le code avant de déployer
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Chercher des modifications non enregistrées dans Git
+      ansible.builtin.command: git -C {{ source }} status --porcelain
+      register: git_status
+      changed_when: false
+
+    - name: Refuser un code non enregistré
+      ansible.builtin.assert:
+        that: git_status.stdout == ""
+        fail_msg: "Fais d'abord un git commit : la version déployée est celle du dernier commit."
+        success_msg: "Version à déployer : {{ version }}"
+
+- name: Installer Docker
+  hosts: all
+  become: true
+  tasks:
+    - name: Installer les outils de base
+      ansible.builtin.apt:
+        name: [ca-certificates, curl]
+        update_cache: true
+        cache_valid_time: 86400
+
+    - name: Ajouter la clé du dépôt Docker
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/debian/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+        force: false
+
+    - name: Déclarer le dépôt Docker
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/docker.list
+        content: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian trixie stable\n"
+        mode: "0644"
+      register: depot
+
+    - name: Installer Docker et Compose
+      ansible.builtin.apt:
+        name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
+        update_cache: "{{ depot.changed }}"
+
+    - name: Démarrer Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+- name: Déployer la console
+  hosts: console
+  become: true
+  tasks:
+    - name: Installer le script du pare-feu
+      ansible.builtin.copy:
+        src: "{{ source }}/pare-feu.sh"
+        dest: /usr/local/sbin/console-pare-feu
+        mode: "0755"
+      register: pare_feu
+
+    - name: Installer le service du pare-feu
+      ansible.builtin.template:
+        src: console-pare-feu.service.j2
+        dest: /etc/systemd/system/console-pare-feu.service
+        mode: "0644"
+      register: pare_feu_service
+
+    - name: Activer le pare-feu avant d'ouvrir les ports
+      ansible.builtin.systemd_service:
+        name: console-pare-feu
+        state: "{{ 'restarted' if pare_feu.changed or pare_feu_service.changed else 'started' }}"
+        enabled: true
+        daemon_reload: "{{ pare_feu_service.changed }}"
+
+    - name: Créer le dossier de la console
+      ansible.builtin.file:
+        path: "{{ dossier_console }}"
+        state: directory
+        mode: "0750"
+
+    - name: Copier le code
+      ansible.builtin.copy:
+        src: "{{ source }}/{{ item }}"
+        dest: "{{ dossier_console }}/"
+        mode: preserve
+      loop: [.dockerignore, Dockerfile, compose.yml, requirements.txt, manage.py, console, surveillance]
+
+    - name: Écrire les secrets
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ dossier_console }}/.env"
+        mode: "0600"
+      no_log: true
+
+    - name: Démarrer RabbitMQ et PostgreSQL
+      community.docker.docker_compose_v2:
+        project_src: "{{ dossier_console }}"
+        services: [rabbitmq, db]
+        wait: true
+
+    - name: Construire l'image si cette version n'existe pas
+      ansible.builtin.shell:
+        cmd: docker image inspect {{ image }} >/dev/null 2>&1 && echo presente || docker compose build web
+        chdir: "{{ dossier_console }}"
+      register: construction
+      changed_when: construction.stdout != "presente"
+
+    - name: Mettre à jour les tables
+      ansible.builtin.command:
+        cmd: docker compose run --rm --no-deps -T migrate
+        chdir: "{{ dossier_console }}"
+      register: migration
+      changed_when: "'Applying' in migration.stdout"
+
+    - name: Démarrer la page, Beat et les workers
+      community.docker.docker_compose_v2:
+        project_src: "{{ dossier_console }}"
+        services: [web, beat, worker]
+        dependencies: false
+
+- name: Déployer le worker distant
+  hosts: workers
+  become: true
+  tasks:
+    - name: Chercher l'image de cette version
+      ansible.builtin.command: docker image inspect {{ image }}
+      register: image_locale
+      changed_when: false
+      failed_when: false
+
+    - name: Copier l'image depuis la console
+      when: image_locale.rc != 0
+      block:
+        - name: Exporter l'image
+          ansible.builtin.shell: umask 077 && docker save {{ image }} -o /tmp/mini-console.tar
+          delegate_to: "{{ groups['console'][0] }}"
+          changed_when: true
+
+        - name: La récupérer sur la machine Ansible
+          ansible.builtin.fetch:
+            src: /tmp/mini-console.tar
+            dest: /tmp/mini-console.tar
+            flat: true
+          delegate_to: "{{ groups['console'][0] }}"
+
+        - name: L'envoyer au worker
+          ansible.builtin.copy:
+            src: /tmp/mini-console.tar
+            dest: /tmp/mini-console.tar
+            mode: "0600"
+
+        - name: La charger dans Docker
+          ansible.builtin.command: docker load -i /tmp/mini-console.tar
+          changed_when: true
+      always:
+        - name: Supprimer les copies temporaires
+          ansible.builtin.file:
+            path: /tmp/mini-console.tar
+            state: absent
+          delegate_to: "{{ item }}"
+          become: "{{ item != 'localhost' }}"
+          loop: "{{ [groups['console'][0], inventory_hostname, 'localhost'] }}"
+
+    - name: Créer le dossier du worker
+      ansible.builtin.file:
+        path: "{{ dossier_worker }}"
+        state: directory
+        mode: "0750"
+
+    - name: Copier le fichier Compose du worker
+      ansible.builtin.copy:
+        src: "{{ source }}/worker-distant/compose.yml"
+        dest: "{{ dossier_worker }}/compose.yml"
+        mode: "0644"
+
+    - name: Écrire les secrets
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ dossier_worker }}/.env"
+        mode: "0600"
+      no_log: true
+
+    - name: Démarrer le worker
+      community.docker.docker_compose_v2:
+        project_src: "{{ dossier_worker }}"
